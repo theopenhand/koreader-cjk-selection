@@ -1,86 +1,88 @@
 # KOReader CJK character-level selection
 
-A KOReader user patch that allows selecting a **single CJK character** for
-dictionary lookup in `TextBoxWidget` popups.
+A KOReader user patch that lets you select a **single CJK character** for
+dictionary lookup.
 
-## The problem
+## Why I made this
 
-Holding on Japanese, Chinese, or Korean text in a KOReader popup always
-selects at least two characters. You cannot isolate one. For Japanese that
-makes single-kanji lookups — 母, 光, 星, 空 — effectively impossible, which
-matters a great deal when reading with a dictionary.
+KOReader won't let you select just one kanji. Hold on Japanese text in a
+dictionary popup and you always get at least two characters — you can't
+isolate one.
 
-Reported upstream as [koreader#12701][12701] ("a long-standing issue for
-Chinese users") and, for Japanese specifically, [koreader#8270][8270]. Both
-are open with no fix.
+I read Japanese manga on a Kobo with the [mokuro reader plugin][mokuro], and
+a lot of what I want to look up is a single kanji: 母, 光, 星, 空. Those
+lookups just don't work, because the selection always drags in a neighbour.
+So I patched it.
 
-## The cause
+This scratches my specific itch — using the dictionary on single characters.
+It may well be useful for Chinese, Korean, or anything else where characters
+carry meaning on their own, since the fix isn't Japanese-specific. I haven't
+tested those.
 
-`TextBoxWidget:getXtextHighlightIndices()` resolves your touch points to
-character indices correctly, then hands them to native code for word-boundary
-snapping:
+The underlying problem is reported upstream as [koreader#12701][12701] (from
+a Chinese user, describing it as long-standing) and [koreader#8270][8270] for
+Japanese. Both are open, neither has a fix.
+
+## What causes it
+
+`TextBoxWidget:getXtextHighlightIndices()` works out your touch points
+correctly, then hands them off for word-boundary snapping:
 
 ```lua
 local word_start_idx, word_end_idx =
     self._xtext:getSelectedWordIndices(sel_start_idx, sel_end_idx, 50)
 ```
 
-`getSelectedWordIndices` lives in `xtext.cpp` and uses libunibreak's
-wordbreak support. For Latin scripts this is what makes a tap select a whole
-word. For CJK it cannot resolve a span shorter than two characters — so the
-snapping, not the touch handling, is what sets the floor.
+That function is in `xtext.cpp` and uses libunibreak's wordbreak support. For
+Latin text it's what makes a tap grab the whole word. For CJK it can't
+resolve anything shorter than two characters — so the snapping is what sets
+the floor, not the touch handling.
 
-Because it is compiled C++, it cannot be changed from Lua. The Lua method
-that *calls* it can be.
+It's compiled C++, so you can't change it from Lua. But the Lua method that
+calls it, you can.
 
 ## What the patch does
 
-Overrides `getXtextHighlightIndices` to skip word-boundary snapping **only**
-when the selection begins on a CJK character (tested with `util.isCJKChar`),
-returning the literal character range instead. Every other case — including
-all Latin text — delegates to the original function, so word selection there
-is unchanged. The index computation is wrapped in `pcall`, falling back to
-original behaviour if anything unexpected occurs.
+Skips the word-boundary snapping **only** when your selection starts on a CJK
+character, and returns the literal character range instead. Everything else,
+including all Latin text, goes through the original function untouched. The
+whole thing is wrapped in `pcall` so it falls back to stock behaviour if
+anything unexpected happens.
 
-## Scope
-
-Applies to `TextBoxWidget`, which backs dictionary popups, the file browser,
-and plugin text windows — including the OCR overlay of the
-[mokuro reader plugin][mokuro], which is what prompted this.
-
-It does **not** affect in-document text selection, which uses a different
-code path in the reader.
-
-Multi-character CJK selection also becomes literal: drag across three
-characters and you get exactly those three, with no snapping. Since the
-snapping is the broken part, that is arguably the point, but it is a
-behaviour change beyond the single-character case.
+Side effect: multi-character CJK selection becomes literal too. Drag across
+three characters, get exactly those three, no snapping. For me that's an
+improvement, since the snapping was the broken part.
 
 ## Install
 
-1. Copy `2-cjk-char-selection.lua` into KOReader's `patches/` folder,
-   creating it if it does not exist:
+1. Copy `2-cjk-char-selection.lua` into KOReader's `patches/` folder, making
+   it if it isn't there:
    - Kobo: `.adds/koreader/patches/`
    - Kindle: `koreader/patches/`
    - Android: `koreader/patches/` on the SD card
 2. Restart KOReader.
 
-To revert, delete the file and restart. See the [user patches wiki][patches]
-for how the mechanism works.
+Delete the file and restart to revert. See the [user patches wiki][patches]
+for how the mechanism works generally.
 
-## Caveats
+## Fair warning
 
-- **Lightly tested.** Written against KOReader v2026.07.1 and verified on a
-  Kobo Libra Colour with Japanese text. Not tested on other versions,
-  platforms, or with Chinese or Korean, though the mechanism is script-
-  agnostic.
-- **Touches internals with no stability guarantee.** A KOReader update can
-  change or remove `getXtextHighlightIndices` and silently break this. If
-  text selection starts behaving oddly after an update, delete the patch
-  first, then report.
-- **Not an upstream fix.** It works around the snapping rather than teaching
-  libunibreak about CJK word boundaries. A proper fix belongs in
-  `xtext.cpp`, and would likely want to be configurable.
+I wrote this for myself and it does what I needed. I have **not** tested it
+broadly.
+
+It applies to `TextBoxWidget`, which also backs dictionary popups, the file
+browser, and other plugin text windows — so it touches more than just my
+manga reader. It does not affect in-document text selection, which goes
+through a different code path.
+
+Written against KOReader v2026.07.1 on a Kobo Libra Colour. Patches hook
+internals with no stability guarantee, so a KOReader update could change
+`getXtextHighlightIndices` and break this — if selection starts acting
+strange after you update, pull the patch out first before reporting anything
+upstream.
+
+If it breaks something for you, that's on you, not me. Deleting the file
+undoes it.
 
 [12701]: https://github.com/koreader/koreader/issues/12701
 [8270]: https://github.com/koreader/koreader/issues/8270
